@@ -11,6 +11,34 @@ public static class AttachmentContentProcessor
     /// <summary>单个附件的最大 Token 预算。</summary>
     public const int DefaultMaxTokens = 4000;
 
+    /// <summary>
+    /// 附件正文写入数据库（会话 system 消息、Attachments.ConvertedMarkdown）时的硬上限（字符）。
+    /// 发给模型的附件正文本来就会截到 3000 字符，完整文件始终保存在 blob 与原始路径中，
+    /// 因此没有必要把整份文档长期留在 SQLite 里——一份 30 MB 的 CSV 会膨胀到近 40 MB，
+    /// 且被存两份，直接拖慢启动校验、会话加载与每日备份。
+    /// </summary>
+    public const int MaxStoredChars = 60_000;
+
+    /// <summary>
+    /// 写入存储前收缩附件正文：超过 <paramref name="maxChars"/> 时只保留开头，
+    /// 并在末尾说明完整内容可从原始路径读取。返回值长度不会超过上限，可安全重复调用。
+    /// </summary>
+    public static string ClampForStorage(string? markdown, int maxChars = MaxStoredChars)
+    {
+        if (string.IsNullOrEmpty(markdown) || markdown.Length <= maxChars) return markdown ?? string.Empty;
+        if (maxChars <= 0) return string.Empty;
+
+        var notice = $"\n\n> （附件内容过长，已保留前 {maxChars:N0} 个字符，其余部分省略；完整文件可按原始路径读取。）";
+        var keep = Math.Max(1, maxChars - notice.Length);
+        var cut = markdown.LastIndexOf('\n', Math.Min(keep - 1, markdown.Length - 1));
+        if (cut < keep / 2) cut = keep;
+
+        var sb = new StringBuilder(cut + notice.Length);
+        sb.Append(markdown, 0, cut);
+        sb.Append(notice);
+        return sb.ToString();
+    }
+
     /// <summary>估算文本的 Token 数（中文与其它字符分开计算）。</summary>
     public static int EstimateTokens(string? text)
     {

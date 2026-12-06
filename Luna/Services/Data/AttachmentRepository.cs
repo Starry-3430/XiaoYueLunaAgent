@@ -10,9 +10,11 @@ public class AttachmentRepository
     private readonly DatabaseInitializer _db;
     public AttachmentRepository(DatabaseInitializer db) => _db = db;
 
-    /// <summary>插入一条附件记录。</summary>
+    /// <summary>插入一条附件记录。转换结果在落库前收缩，避免大文件把数据库撑大。</summary>
     public async Task AddAsync(Attachment a)
     {
+        a.ConvertedMarkdown = AttachmentContentProcessor.ClampForStorage(a.ConvertedMarkdown);
+
         using var conn = new SqliteConnection(_db.ConnectionString);
         await conn.ExecuteAsync(
             @"INSERT INTO Attachments
@@ -67,13 +69,13 @@ public class AttachmentRepository
         return rows.ToList();
     }
 
-    /// <summary>更新附件转换后的 Markdown 内容。</summary>
+    /// <summary>更新附件转换后的 Markdown 内容（同样按存储上限收缩）。</summary>
     public async Task<int> UpdateConvertedMarkdownAsync(string id, string? markdown)
     {
         using var conn = new SqliteConnection(_db.ConnectionString);
         return await conn.ExecuteAsync(
             "UPDATE Attachments SET ConvertedMarkdown = @Markdown WHERE Id = @Id",
-            new { Id = id, Markdown = markdown });
+            new { Id = id, Markdown = AttachmentContentProcessor.ClampForStorage(markdown) });
     }
 
     /// <summary>删除一条附件记录。</summary>

@@ -31,7 +31,11 @@ public sealed class ClipboardHistoryService : IDisposable
         _timer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background,
             (_, _) => CaptureCurrent(), Application.Current.Dispatcher);
         _timer.Start();
-        CaptureCurrent();
+
+        // 首次采集延后到 UI 空闲：剪贴板若由其它进程延迟渲染（大段文本、文件列表），
+        // GetText 可能同步阻塞数秒，不能让它卡在启动路径上。
+        Application.Current.Dispatcher.BeginInvoke(
+            DispatcherPriority.ApplicationIdle, new Action(CaptureCurrent));
     }
 
     public IReadOnlyList<Entry> GetEntries(int limit)

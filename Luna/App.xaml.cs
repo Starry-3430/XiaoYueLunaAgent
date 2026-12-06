@@ -521,13 +521,15 @@ public partial class App : Application
             Log.Error(ex, "应用待恢复备份失败");
         }
 
-        // 4. 启动 Host
+        // 3.6 数据库初始化与完整性检查：必须早于 Host 启动。
+        // 否则提醒/备份等后台作业可能与建表、数据迁移、VACUUM 争用同一个 SQLite 文件，
+        // 表现为启动阶段长时间无响应。
+        _host.Services.GetRequiredService<DatabaseInitializer>().Initialize();
+
+        // 4. 启动 Host 与剪贴板采集
         _host.Start();
 
         _host.Services.GetRequiredService<ClipboardHistoryService>().Start();
-
-        // 4. 数据库初始化与完整性检查
-        _host.Services.GetRequiredService<DatabaseInitializer>().Initialize();
 
         Log.Information("Luna 已启动");
 
