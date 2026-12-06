@@ -23,7 +23,8 @@ public class DatabaseInitializer
     private readonly string _dbPath;
     private readonly ILogger<DatabaseInitializer> _logger;
 
-    public string ConnectionString => $"Data Source={_dbPath}";
+    // 命令级兜底超时：避免迁移/VACUUM 在异常文件锁下无限等待，导致启动一直无窗口。
+    public string ConnectionString => $"Data Source={_dbPath};Default Timeout=60";
 
     public DatabaseInitializer(ILogger<DatabaseInitializer> logger)
         : this(logger, Path.Combine(
