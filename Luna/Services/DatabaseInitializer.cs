@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.IO;
 using Dapper;
 using Microsoft.Data.Sqlite;
@@ -12,21 +12,35 @@ namespace Luna.Services;
 public class DatabaseInitializer
 {
     /// <summary>当前架构版本，用于执行一次性数据迁移。</summary>
-    private const long CurrentSchemaVersion = 1;
+    private const long CurrentSchemaVersion = 2;
+
+    /// <summary>逻辑日期迁移的版本号；后续新增迁移时不要改动它。</summary>
+    private const long LogicalDateSchemaVersion = 1;
+
+    /// <summary>超长附件正文迁移的版本号。</summary>
+    private const long AttachmentPayloadSchemaVersion = CurrentSchemaVersion;
 
     private readonly string _dbPath;
     private readonly ILogger<DatabaseInitializer> _logger;
 
-    public string ConnectionString => $"Data Source={_dbPath}";
+    // 命令级兜底超时：避免迁移/VACUUM 在异常文件锁下无限等待，导致启动一直无窗口。
+    public string ConnectionString => $"Data Source={_dbPath};Default Timeout=60";
 
     public DatabaseInitializer(ILogger<DatabaseInitializer> logger)
+        : this(logger, Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "Luna", "database", "LunaData.db"))
+    {
+    }
+
+    /// <summary>指定数据库路径（测试/诊断用，避免触碰用户真实数据）。</summary>
+    internal DatabaseInitializer(ILogger<DatabaseInitializer> logger, string dbPath)
     {
         _logger = logger;
-        var dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "Luna", "database");
-        Directory.CreateDirectory(dir);
-        _dbPath = Path.Combine(dir, "LunaData.db");
+        var directory = Path.GetDirectoryName(Path.GetFullPath(dbPath));
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+        _dbPath = dbPath;
     }
 
     public void Initialize()
@@ -34,6 +48,8 @@ public class DatabaseInitializer
         using var conn = new SqliteConnection(ConnectionString);
         conn.Open();
 
+        // 迁移/收缩期间可能遇到其它连接的读事务，给 SQLite 一点等待时间，避免直接失败。
+        conn.Execute("PRAGMA busy_timeout = 15000;");
         conn.Execute("PRAGMA journal_mode = WAL;");
         conn.Execute("PRAGMA synchronous = NORMAL;");
         conn.Execute("PRAGMA foreign_keys = ON;");
@@ -54,6 +70,12 @@ public class DatabaseInitializer
         AddMessageVersionColumns(conn);
         AddLastFollowUpColumn(conn);
         MigrateLogicalDates(conn);
+        MigrateOversizedAttachmentPayloads(conn);
+
+        // 会话加载/删除按 SessionId 过滤；之前只有 (TurnId, SessionId, LogicalDate) 复合索引，
+        // 打开会话会退化成全表扫描。放在收缩之后再建，避免迁移期间重复重建大索引。
+        conn.Execute("CREATE INDEX IF NOT EXISTS IX_Messages_SessionId ON Messages(SessionId, Id);");
+
         _logger.LogInformation("数据库初始化完成：{Path}", _dbPath);
     }
 
@@ -65,16 +87,119 @@ public class DatabaseInitializer
     private void MigrateLogicalDates(SqliteConnection conn)
     {
         var version = conn.ExecuteScalar<long>("PRAGMA user_version;");
-        if (version >= CurrentSchemaVersion) return;
+        if (version >= LogicalDateSchemaVersion) return;
 
         var messages = RecomputeMessageLogicalDates(conn);
         var summaries = RecomputeTurnSummaryLogicalDates(conn);
 
-        conn.Execute($"PRAGMA user_version = {CurrentSchemaVersion};");
+        conn.Execute($"PRAGMA user_version = {LogicalDateSchemaVersion};");
 
         if (messages > 0 || summaries > 0)
             _logger.LogInformation("逻辑日期迁移完成：Messages {Messages} 行，TurnSummaries {Summaries} 行",
                 messages, summaries);
+    }
+
+    /// <summary>
+    /// 一次性迁移：早期版本会把附件转换后的完整 Markdown 原样写进会话（system 消息）
+    /// 和 Attachments 表。一份 30 MB 的 CSV 会产生近 40 MB 文本，并且被存两份，
+    /// 使数据库膨胀到近百 MB，拖慢启动校验、会话加载与每日备份。
+    ///
+    /// 发送给模型时本来就会把附件正文截到 3000 字符（见 OpenAiService.TruncateAttachmentContext），
+    /// 完整文件也始终保存在 blob 与原始路径中，因此这里把历史数据收缩到
+    /// <see cref="AttachmentContentProcessor.MaxStoredChars"/>，再用 VACUUM 归还磁盘空间。
+    /// 由 PRAGMA user_version 控制只执行一次；VACUUM 失败则不写版本号，下次启动重试。
+    /// </summary>
+    private void MigrateOversizedAttachmentPayloads(SqliteConnection conn)
+    {
+        var version = conn.ExecuteScalar<long>("PRAGMA user_version;");
+        if (version >= AttachmentPayloadSchemaVersion) return;
+
+        var maxChars = AttachmentContentProcessor.MaxStoredChars;
+        var oldBytes = GetDatabaseSizeBytes(conn);
+        int messageCount;
+        int attachmentCount;
+
+        try
+        {
+            messageCount = ShrinkOversizedMessages(conn, maxChars);
+            attachmentCount = ShrinkOversizedAttachments(conn, maxChars);
+        }
+        catch (Exception ex)
+        {
+            // 数据收缩失败不应阻止应用启动；下次启动会重试。
+            _logger.LogError(ex, "收缩超长附件正文失败，将在下次启动重试");
+            return;
+        }
+
+        // 删除/收缩后数据页进入 freelist；VACUUM 才能真正缩小文件，避免每次启动继续扫描空闲页。
+        try
+        {
+            conn.Execute("VACUUM;");
+            conn.Execute("PRAGMA wal_checkpoint(TRUNCATE);");
+            conn.Execute($"PRAGMA user_version = {AttachmentPayloadSchemaVersion};");
+        }
+        catch (SqliteException ex)
+        {
+            // 其它连接正持有事务时可能失败；下次启动会再次尝试，数据本身已经安全收缩。
+            _logger.LogWarning(ex, "收缩数据库文件失败，将在下次启动重试");
+            return;
+        }
+
+        var newBytes = GetDatabaseSizeBytes(conn);
+        _logger.LogInformation(
+            "已收缩超长附件正文：Messages {Messages} 行，Attachments {Attachments} 行；数据库 {Old:F1} MB → {New:F1} MB",
+            messageCount, attachmentCount, oldBytes / 1024.0 / 1024.0, newBytes / 1024.0 / 1024.0);
+    }
+
+    private static long GetDatabaseSizeBytes(SqliteConnection conn)
+    {
+        var pages = conn.ExecuteScalar<long>("PRAGMA page_count;");
+        var pageSize = conn.ExecuteScalar<long>("PRAGMA page_size;");
+        return pages * pageSize;
+    }
+
+    /// <summary>把历史超长的“附件正文”system 消息收缩到上限，保留开头与附件原始路径说明。</summary>
+    private static int ShrinkOversizedMessages(SqliteConnection conn, int maxChars)
+    {
+        var rows = conn.Query<OversizedContentRow>(
+            @"SELECT Id, Content FROM Messages
+              WHERE Role = 'system'
+                AND LENGTH(Content) > @MaxChars
+                AND Content LIKE '用户上传了以下附件%'",
+            new { MaxChars = maxChars }).ToList();
+        if (rows.Count == 0) return 0;
+
+        using var tx = conn.BeginTransaction();
+        foreach (var row in rows)
+        {
+            conn.Execute(
+                "UPDATE Messages SET Content = @Content WHERE Id = @Id",
+                new { Id = row.Id, Content = AttachmentContentProcessor.ClampForStorage(row.Content, maxChars) },
+                tx);
+        }
+        tx.Commit();
+        return rows.Count;
+    }
+
+    /// <summary>把历史超长的附件转换结果收缩到上限；完整文件仍在 blob 中。</summary>
+    private static int ShrinkOversizedAttachments(SqliteConnection conn, int maxChars)
+    {
+        var rows = conn.Query<OversizedAttachmentRow>(
+            @"SELECT Id, ConvertedMarkdown FROM Attachments
+              WHERE LENGTH(COALESCE(ConvertedMarkdown, '')) > @MaxChars",
+            new { MaxChars = maxChars }).ToList();
+        if (rows.Count == 0) return 0;
+
+        using var tx = conn.BeginTransaction();
+        foreach (var row in rows)
+        {
+            conn.Execute(
+                "UPDATE Attachments SET ConvertedMarkdown = @Markdown WHERE Id = @Id",
+                new { Id = row.Id, Markdown = AttachmentContentProcessor.ClampForStorage(row.ConvertedMarkdown, maxChars) },
+                tx);
+        }
+        tx.Commit();
+        return rows.Count;
     }
 
     private static int RecomputeMessageLogicalDates(SqliteConnection conn)
@@ -135,6 +260,18 @@ public class DatabaseInitializer
     {
         public long Id { get; set; }
         public string CreatedAtUtc { get; set; } = string.Empty;
+    }
+
+    private sealed class OversizedContentRow
+    {
+        public long Id { get; set; }
+        public string Content { get; set; } = string.Empty;
+    }
+
+    private sealed class OversizedAttachmentRow
+    {
+        public string Id { get; set; } = string.Empty;
+        public string? ConvertedMarkdown { get; set; }
     }
 
     private sealed class TurnSummaryLogicalDateRow

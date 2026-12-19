@@ -487,7 +487,9 @@ public partial class App : Application
 
         if (!createdNew)
         {
-            // 已有实例在运行，通知它显示窗口，然后退出
+            // 已有实例在运行，通知它显示窗口，然后退出。
+            // 这里必须直接结束进程：在 OnStartup 早期调用 Shutdown() 时，WPF 有概率继续空转消息循环，
+            // 留下一个没有窗口、却占着单实例互斥体的“僵尸进程”，之后每次运行都只会静默退出。
             try
             {
                 _showWindowEvent = EventWaitHandle.OpenExisting(ShowEventName);
@@ -498,7 +500,7 @@ public partial class App : Application
                 // 已有实例还没创建事件，忽略
             }
 
-            Shutdown();
+            Environment.Exit(0);
             return;
         }
 
@@ -526,12 +528,28 @@ public partial class App : Application
 
         _host.Services.GetRequiredService<ClipboardHistoryService>().Start();
 
-        // 4. 数据库初始化与完整性检查
-        _host.Services.GetRequiredService<DatabaseInitializer>().Initialize();
+        // 4.1 数据库初始化与完整性检查
+        Log.Information("开始初始化数据库");
+        try
+        {
+            _host.Services.GetRequiredService<DatabaseInitializer>().Initialize();
+        }
+        catch (Exception ex)
+        {
+            // 数据库不可写时不能无声退出：记录原因并明确结束进程，避免留下无窗口的僵尸实例。
+            Log.Fatal(ex, "数据库初始化失败，应用退出");
+            Log.CloseAndFlush();
+            MessageBox.Show(
+                $"Luna 无法初始化数据库，应用将退出。\n\n{ex.Message}\n\n" +
+                "如果数据库目录被设置为只读或高完整性级别，请重置其权限后重试。",
+                "Luna", MessageBoxButton.OK, MessageBoxImage.Error);
+            Environment.Exit(1);
+            return;
+        }
 
         Log.Information("Luna 已启动");
 
-        // 4.1 全局启用输入框自定义右键菜单（TextBox / PasswordBox 在加载时自动挂载）
+        // 4.2 全局启用输入框自定义右键菜单（TextBox / PasswordBox 在加载时自动挂载）
         EditorContextMenu.EnableAutoAttach();
 
         // 5. 应用字体设置

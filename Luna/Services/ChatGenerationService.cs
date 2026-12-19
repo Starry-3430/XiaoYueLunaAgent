@@ -290,6 +290,9 @@ public sealed class ChatGenerationService
                 sb.AppendLine($"原始路径：{a.SourcePath}");
             sb.AppendLine();
             var body = string.IsNullOrWhiteSpace(a.InjectedMarkdown) ? a.ConvertedMarkdown : a.InjectedMarkdown;
+            // 即使选择“继续导入整个文件”，也只在会话里保留有限长度：
+            // 发送给模型的内容固定截到 3000 字符，完整文件仍在 blob 与原路径中，长文留库只会拖慢数据库。
+            body = AttachmentContentProcessor.ClampForStorage(body);
             sb.AppendLine(string.IsNullOrWhiteSpace(body)
                 ? "（未能提取到文本内容，如需可依据上面的原始路径读取该文件。）"
                 : body);
@@ -299,13 +302,31 @@ public sealed class ChatGenerationService
 
     private const string AttachmentHeaderPrefix = "### 附件：";
 
+    /// <summary>摘要扫描上限：只读开头一段，避免为提取文件名把几十 MB 正文切分成上百 MB 字符串。</summary>
+    private const int AttachmentSummaryScanChars = 1024 * 1024;
+    private const int AttachmentSummaryMaxEntries = 20;
+
     /// <summary>从 system 附件内容中提取“文件名 · 大小”摘要，用于界面展示。</summary>
     private static string ExtractAttachmentSummary(string content)
     {
-        var lines = content
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(l => l.StartsWith(AttachmentHeaderPrefix, StringComparison.Ordinal))
-            .Select(l => l[AttachmentHeaderPrefix.Length..].Trim());
+        if (string.IsNullOrEmpty(content)) return string.Empty;
+
+        var scanLength = Math.Min(content.Length, AttachmentSummaryScanChars);
+        var lines = new List<string>();
+        var position = 0;
+
+        while (position < scanLength && lines.Count < AttachmentSummaryMaxEntries)
+        {
+            var lineEnd = content.IndexOf('\n', position, scanLength - position);
+            if (lineEnd < 0) lineEnd = scanLength;
+
+            var line = content.AsSpan(position, lineEnd - position).Trim();
+            if (line.StartsWith(AttachmentHeaderPrefix, StringComparison.Ordinal))
+                lines.Add(line[AttachmentHeaderPrefix.Length..].Trim().ToString());
+
+            position = lineEnd + 1;
+        }
+
         return string.Join("\n", lines);
     }
 
