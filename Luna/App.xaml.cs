@@ -239,6 +239,9 @@ public partial class App : Application
                 services.AddSingleton<DataExportService>();
                 services.AddSingleton<DataImportService>();
                 services.AddSingleton<TurnSummaryService>();
+                services.AddSingleton<SessionSummaryRepository>();
+                services.AddSingleton<SessionSummaryService>();
+                services.AddSingleton<ContextAssembler>();
                 services.AddSingleton<SessionTitleService>();
                 services.AddSingleton<ChatGenerationService>();
                 services.AddSingleton<ReminderService>();

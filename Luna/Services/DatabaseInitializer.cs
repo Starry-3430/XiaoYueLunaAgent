@@ -430,6 +430,30 @@ public class DatabaseInitializer
         CREATE INDEX IF NOT EXISTS IX_TurnSummaries_LogicalDate_SessionId
             ON TurnSummaries(LogicalDate, SessionId);
 
+        -- 会话级上下文摘要：每版都保留，记录覆盖的轮次区间与来源消息，便于审计与追溯。
+        CREATE TABLE IF NOT EXISTS SessionSummaries (
+            Id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+            SessionId              TEXT NOT NULL,
+            Version                INTEGER NOT NULL,
+            SummaryJson            TEXT NOT NULL,
+            CoveredFromTurnId      TEXT,
+            CoveredToTurnId        TEXT,
+            CoveredFromMessageId   INTEGER,
+            CoveredToMessageId     INTEGER,
+            SourceMessageIds       TEXT NOT NULL DEFAULT '[]',
+            CoveredTurnCount       INTEGER NOT NULL DEFAULT 0,
+            TokenCount             INTEGER,
+            Model                  TEXT,
+            BuildMode              TEXT,
+            IsInvalidated          INTEGER NOT NULL DEFAULT 0,
+            InvalidatedAtUtc       TEXT,
+            CreatedAtUtc           TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS UX_SessionSummaries_SessionId_Version
+            ON SessionSummaries(SessionId, Version);
+        CREATE INDEX IF NOT EXISTS IX_SessionSummaries_SessionId
+            ON SessionSummaries(SessionId, Version DESC);
+
         CREATE TABLE IF NOT EXISTS DiaryEntries (
             LogicalDate      TEXT PRIMARY KEY,
             Content          TEXT NOT NULL,

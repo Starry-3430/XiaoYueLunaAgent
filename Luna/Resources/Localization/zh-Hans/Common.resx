@@ -49,6 +49,10 @@
   <data name="Common_Status_RunningTools" xml:space="preserve"><value>执行工具 ({0})…</value></data>
   <data name="Common_Status_ReadyCanceled" xml:space="preserve"><value>就绪（已取消）</value></data>
   <data name="Common_Status_Error" xml:space="preserve"><value>出错：{0}</value></data>
+  <data name="Common_ContextUsage" xml:space="preserve"><value>上下文≈ {0:N0} / {1:N0} tokens ({2:0}%)</value></data>
+  <data name="Common_ContextSuffix_Compressed" xml:space="preserve"><value> · 已压缩</value></data>
+  <data name="Common_ContextSuffix_Warning" xml:space="preserve"><value> · 预警</value></data>
+  <data name="Common_ContextSuffix_Fallback" xml:space="preserve"><value> · 摘要未就绪</value></data>
   <data name="Common_OutputTruncated" xml:space="preserve"><value>本次回复已达到输出长度上限，内容可能不完整。可以回复“继续”让 Luna 接着往下说。</value></data>
   <data name="Common_Canceled" xml:space="preserve"><value>已取消</value></data>
   <data name="Common_Tool_NotEnabled" xml:space="preserve"><value>工具未启用</value></data>

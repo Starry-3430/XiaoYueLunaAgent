@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Globalization;
 using System.Net.Http;
 using System.Text;
@@ -40,6 +40,12 @@ public partial class AiConnectionViewModel : ObservableObject
 
     [ObservableProperty]
     private int _maxTokens = 4096;
+
+    [ObservableProperty]
+    private int _contextWindowTokens = AiSettings.DefaultContextWindowTokens;
+
+    [ObservableProperty]
+    private int _contextRecentTurns = AiSettings.DefaultContextRecentTurns;
 
     [ObservableProperty]
     private double _temperature = 1.0;
@@ -178,6 +184,8 @@ public partial class AiConnectionViewModel : ObservableObject
             BaseUrl = _settings.BaseUrl;
             ApiKey = _settings.ApiKey;
             MaxTokens = _settings.MaxTokens;
+            ContextWindowTokens = _settings.ContextWindowTokens;
+            ContextRecentTurns = _settings.ContextRecentTurns;
             Temperature = _settings.Temperature;
             TopP = _settings.TopP;
             FrequencyPenalty = _settings.FrequencyPenalty;
@@ -287,6 +295,8 @@ public partial class AiConnectionViewModel : ObservableObject
     partial void OnBaseUrlChanged(string value) => ScheduleSave();
     partial void OnApiKeyChanged(string value) => ScheduleSave();
     partial void OnMaxTokensChanged(int value) => ScheduleSave();
+    partial void OnContextWindowTokensChanged(int value) => ScheduleSave();
+    partial void OnContextRecentTurnsChanged(int value) => ScheduleSave();
     partial void OnDeepThinkingChanged(bool value) => ScheduleSave();
     partial void OnSystemPromptChanged(string value) => ScheduleSave();
     partial void OnNicknameChanged(string value) => ScheduleSave();
@@ -381,6 +391,8 @@ public partial class AiConnectionViewModel : ObservableObject
             _settings.BaseUrl = BaseUrl;
             _settings.ApiKey = ApiKey;
             _settings.MaxTokens = MaxTokens;
+            _settings.ContextWindowTokens = Math.Clamp(ContextWindowTokens, 0, 10_000_000);
+            _settings.ContextRecentTurns = Math.Clamp(ContextRecentTurns, 1, 32);
             _settings.Temperature = Temperature;
             _settings.TopP = TopP;
             _settings.FrequencyPenalty = FrequencyPenalty;
@@ -543,6 +555,18 @@ public partial class AiConnectionViewModel : ObservableObject
     private void ResetMaxTokens()
     {
         MaxTokens = AiSettings.DefaultMaxTokens;
+    }
+
+    [RelayCommand]
+    private void ResetContextWindowTokens()
+    {
+        ContextWindowTokens = AiSettings.DefaultContextWindowTokens;
+    }
+
+    [RelayCommand]
+    private void ResetContextRecentTurns()
+    {
+        ContextRecentTurns = AiSettings.DefaultContextRecentTurns;
     }
 
     [RelayCommand]

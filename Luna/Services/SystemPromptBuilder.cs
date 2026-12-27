@@ -131,6 +131,6 @@ public class SystemPromptBuilder
     private static string Truncate(string text, int max)
         => text.Length <= max ? text : text[..max] + "…";
 
-    /// <summary>粗略估算 token 数：按字符数计（对中文偏保守）。</summary>
-    private static int EstimateTokens(string text) => text.Length;
+    /// <summary>使用与上下文预算一致的保守 token 估算。</summary>
+    private static int EstimateTokens(string text) => ContextTokenEstimator.EstimateText(text);
 }

@@ -33,6 +33,40 @@ public sealed partial class SessionRuntime : ObservableObject
     [ObservableProperty]
     private string _status = LocalizationService.Instance["Common_Status_Ready"];
 
+    /// <summary>最近一次模型请求的上下文估算统计（仅用于诊断/展示，不参与生成）。</summary>
+    [ObservableProperty]
+    private ContextUsage? _contextUsage;
+
+    public string ContextUsageText
+    {
+        get
+        {
+            if (ContextUsage is null) return string.Empty;
+
+            var loc = LocalizationService.Instance;
+            var text = loc.Format("Common_ContextUsage",
+                ContextUsage.EstimatedTokens, ContextUsage.UsableBudgetTokens,
+                ContextUsage.Utilization * 100);
+
+            if (ContextUsage.SummaryInjected)
+                text += loc["Common_ContextSuffix_Compressed"];
+            else if (ContextUsage.FallbackWithoutSummary)
+                text += loc["Common_ContextSuffix_Fallback"];
+            else if (ContextUsage.TriggerLevel == ContextPressureLevel.Warning)
+                text += loc["Common_ContextSuffix_Warning"];
+
+            return text;
+        }
+    }
+
+    public bool HasContextUsage => ContextUsage is not null;
+
+    partial void OnContextUsageChanged(ContextUsage? value)
+    {
+        OnPropertyChanged(nameof(ContextUsageText));
+        OnPropertyChanged(nameof(HasContextUsage));
+    }
+
     internal CancellationTokenSource? Cts;
     internal bool Loaded;
     internal readonly SemaphoreSlim LoadLock = new(1, 1);
@@ -58,6 +92,8 @@ public sealed class ChatGenerationService
     private readonly TurnSummaryService _turnSummaryService;
     private readonly SessionTitleService _sessionTitleService;
     private readonly DiaryService _diaryService;
+    private readonly ContextAssembler _contextAssembler;
+    private readonly SessionSummaryService _sessionSummaryService;
     private readonly ILogger<ChatGenerationService> _logger;
 
     private readonly ConcurrentDictionary<string, SessionRuntime> _runtimes = new(StringComparer.Ordinal);
@@ -91,7 +127,10 @@ public sealed class ChatGenerationService
         ToolPermissionService toolPermission, ToolPermissionRepository auditRepo,
         TurnSummaryService turnSummaryService,
         SessionTitleService sessionTitleService,
-        DiaryService diaryService, ILogger<ChatGenerationService> logger)
+        DiaryService diaryService,
+        ContextAssembler contextAssembler,
+        SessionSummaryService sessionSummaryService,
+        ILogger<ChatGenerationService> logger)
     {
         _aiService = aiService;
         _sessionRepo = sessionRepo;
@@ -104,6 +143,8 @@ public sealed class ChatGenerationService
         _turnSummaryService = turnSummaryService;
         _sessionTitleService = sessionTitleService;
         _diaryService = diaryService;
+        _contextAssembler = contextAssembler;
+        _sessionSummaryService = sessionSummaryService;
         _logger = logger;
     }
 
@@ -624,6 +665,9 @@ public sealed class ChatGenerationService
         AssignVersionMetadata(messages);
         MarkFinalReplies(messages);
         UpdateRewriteEligibility(messages);
+
+        // 分支/版本切换可能改变已覆盖轮次的活动消息，及时让过期摘要失效。
+        await _sessionSummaryService.InvalidateIfStaleAsync(sessionId);
     }
 
     /// <summary>
@@ -702,6 +746,9 @@ public sealed class ChatGenerationService
         AssignVersionMetadata(messages);
         MarkFinalReplies(messages);
         UpdateRewriteEligibility(messages);
+
+        // 分支/版本切换可能改变已覆盖轮次的活动消息，及时让过期摘要失效。
+        await _sessionSummaryService.InvalidateIfStaleAsync(sessionId);
     }
 
     /// <summary>在同一版本组内左右切换当前激活的回复（连同其工具调用历史），并同步数据库状态。</summary>
@@ -743,6 +790,9 @@ public sealed class ChatGenerationService
         AssignVersionMetadata(messages);
         MarkFinalReplies(messages);
         UpdateRewriteEligibility(messages);
+
+        // 分支/版本切换可能改变已覆盖轮次的活动消息，及时让过期摘要失效。
+        await _sessionSummaryService.InvalidateIfStaleAsync(sessionId);
     }
 
     private async Task<bool> RunAiLoopAsync(SessionRuntime runtime, string sessionId, string turnId, string logicalDate,
@@ -786,7 +836,13 @@ public sealed class ChatGenerationService
                 }
 
                 var previousReply = activeReply;
-                var uiReply = new ChatMessage { Role = "assistant", Content = string.Empty, IsStreaming = true };
+                var uiReply = new ChatMessage
+                {
+                    Role = "assistant",
+                    Content = string.Empty,
+                    IsStreaming = true,
+                    TurnId = turnId,
+                };
                 if (versionGroupId is not null)
                 {
                     uiReply.VersionGroupId = versionGroupId;
@@ -796,12 +852,18 @@ public sealed class ChatGenerationService
                 messages.Add(uiReply);
                 activeReply = uiReply;
 
-                // 以快照调用接口，避免流式枚举期间集合被界面/其它逻辑修改
+                // 以快照调用接口，避免流式枚举期间集合被界面/其它逻辑修改。
+                // 历史记录保持完整；每次请求前由 ContextAssembler 动态组装本次上下文
+                // （系统提示词 + 摘要 + 最近原始对话 + 当前轮，并受 token 预算约束）。
                 var snapshot = messages.ToList();
                 var activeGroups = runtime.ActiveToolGroups
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var baseOptions = new AiRequestOptions { ActiveToolGroups = activeGroups };
+                var assembly = await _contextAssembler.AssembleAsync(sessionId, snapshot, baseOptions, ct);
+                runtime.ContextUsage = assembly.Usage;
                 var (content, reasoning, pendingToolCalls, finishReason) =
-                    await StreamOneRoundAsync(uiReply, snapshot, activeGroups, ct);
+                    await StreamOneRoundAsync(uiReply, assembly.Messages, activeGroups,
+                        assembly.SystemPrompt, ct);
 
                 // 流式读取在取消时可能正常结束（yield break），不会抛异常；
                 // 必须显式识别，否则会把半截内容当成正常回复，导致取消提示与操作按钮丢失。
@@ -992,6 +1054,7 @@ public sealed class ChatGenerationService
                         Role = "tool",
                         Content = entry.ResultJson,
                         ToolCallId = entry.ToolCallId,
+                        TurnId = turnId,
                         VersionGroupId = versionGroupId,
                         VersionIndex = versionIndex,
                         TotalVersions = totalVersions,
@@ -1098,6 +1161,7 @@ public sealed class ChatGenerationService
                     Role = "assistant",
                     Content = string.Empty,
                     IsStreaming = false,
+                    TurnId = turnId,
                     VersionGroupId = versionGroupId,
                     VersionIndex = versionIndex,
                     TotalVersions = totalVersions,
@@ -1132,8 +1196,11 @@ public sealed class ChatGenerationService
             });
             lastAssistantMsg.DbId = id;
 
-            // 成功结束后异步生成轮次摘要，不阻塞界面
+            // 成功结束后异步生成轮次摘要（日记用），不阻塞界面
             _turnSummaryService.Trigger(sessionId, turnId, logicalDate);
+
+            // 维护会话级上下文摘要：在后台检查是否有新的已完成轮次需要纳入摘要。
+            _sessionSummaryService.TriggerIfNeeded(sessionId);
 
             // 顺带触发一次日记检查（补齐历史积压；当天不会提前生成）
             _diaryService.Trigger();
@@ -1196,7 +1263,7 @@ public sealed class ChatGenerationService
 
     private async Task<(string content, string reasoning, Dictionary<int, ToolCallEntry> pendingToolCalls, string? finishReason)>
         StreamOneRoundAsync(ChatMessage uiReply, IReadOnlyList<ChatMessage> messages,
-            IReadOnlySet<string> activeToolGroups, CancellationToken ct)
+            IReadOnlySet<string> activeToolGroups, string preparedSystemPrompt, CancellationToken ct)
     {
         var lockObj = new object();
         var buffer = new List<StreamEvent>();
@@ -1204,7 +1271,11 @@ public sealed class ChatGenerationService
         var reasoningBuf = new StringBuilder();
         var pendingToolCalls = new Dictionary<int, ToolCallEntry>();
         string? finishReason = null;
-        var requestOptions = new AiRequestOptions { ActiveToolGroups = activeToolGroups };
+        var requestOptions = new AiRequestOptions
+        {
+            ActiveToolGroups = activeToolGroups,
+            PreparedSystemPrompt = preparedSystemPrompt,
+        };
         // 批次定时器用 Input 优先级：高于 Background 的 Markdown pump，
         // 这样文档变大、pump 变重时也不会把流式文本的更新节奏饿死（避免 16ms 拖成几百 ms 的大块）。
         var timer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(16) };

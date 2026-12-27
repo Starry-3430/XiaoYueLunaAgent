@@ -1571,11 +1571,25 @@
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0"
-                               Text="{Binding Status}"
-                               Foreground="#5B4833"
-                               FontSize="12"
-                               VerticalAlignment="Center"/>
+                    <Grid Grid.Column="0" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0"
+                                   Text="{Binding Status}"
+                                   Foreground="#5B4833"
+                                   FontSize="12"
+                                   VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding ContextUsageText}"
+                                   Foreground="#8A7A66"
+                                   FontSize="11"
+                                   Margin="10,0,0,0"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"
+                                   Visibility="{Binding HasContextUsage, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                    </Grid>
                     <Button x:Name="FullAccessWarning"
                             Grid.Column="1"
                             Content="{loc:Loc Main_FullAccessWarning}"

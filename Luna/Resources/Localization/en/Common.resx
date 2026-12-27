@@ -49,6 +49,10 @@
   <data name="Common_Status_RunningTools" xml:space="preserve"><value>Running tools ({0})…</value></data>
   <data name="Common_Status_ReadyCanceled" xml:space="preserve"><value>Ready (canceled)</value></data>
   <data name="Common_Status_Error" xml:space="preserve"><value>Error: {0}</value></data>
+  <data name="Common_ContextUsage" xml:space="preserve"><value>Context≈ {0:N0} / {1:N0} tokens ({2:0}%)</value></data>
+  <data name="Common_ContextSuffix_Compressed" xml:space="preserve"><value> · compressed</value></data>
+  <data name="Common_ContextSuffix_Warning" xml:space="preserve"><value> · warning</value></data>
+  <data name="Common_ContextSuffix_Fallback" xml:space="preserve"><value> · summary unavailable</value></data>
   <data name="Common_OutputTruncated" xml:space="preserve"><value>This reply reached the output length limit and may be incomplete. Reply "continue" and Luna will keep going.</value></data>
   <data name="Common_Canceled" xml:space="preserve"><value>Canceled</value></data>
   <data name="Common_Tool_NotEnabled" xml:space="preserve"><value>Tool not enabled</value></data>

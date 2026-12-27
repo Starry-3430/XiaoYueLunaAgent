@@ -63,9 +63,9 @@ public sealed class DataExportService
             ZipFile.CreateFromDirectory(tempDir, targetPath, CompressionLevel.Optimal, includeBaseDirectory: false);
 
             _logger.LogInformation(
-                "数据备份完成：{Path}（日记 {Diaries}，事实 {Facts}，会话 {Sessions}，消息 {Messages}，待办 {Tasks}，附件 {Attachments}）",
+                "数据备份完成：{Path}（日记 {Diaries}，事实 {Facts}，会话 {Sessions}，消息 {Messages}，待办 {Tasks}，会话摘要 {SessionSummaries}，附件 {Attachments}）",
                 targetPath, manifest.Diaries, manifest.Facts, manifest.Sessions,
-                manifest.Messages, manifest.Tasks, manifest.Attachments);
+                manifest.Messages, manifest.Tasks, manifest.SessionSummaries, manifest.Attachments);
         }
         finally
         {
@@ -84,6 +84,7 @@ public sealed class DataExportService
         List<MessageRow> messages;
         List<TaskRow> tasks;
         List<TurnSummaryRow> turnSummaries;
+        List<SessionSummaryRow> sessionSummaries;
         List<AttachmentRow> attachments;
 
         // 在同一个读事务内取数，避免导出过程中新消息写入造成跨表不一致。
@@ -106,6 +107,11 @@ public sealed class DataExportService
             turnSummaries = (await QueryAsync<TurnSummaryRow>(conn, tx,
                 @"SELECT TurnId, SessionId, TurnIndex, LogicalDate, SummaryJson, Model, TokenCount, CreatedAtUtc
                   FROM TurnSummaries ORDER BY CreatedAtUtc DESC", ct)).ToList();
+            sessionSummaries = (await QueryAsync<SessionSummaryRow>(conn, tx,
+                @"SELECT Id, SessionId, Version, SummaryJson, CoveredFromTurnId, CoveredToTurnId,
+                         CoveredFromMessageId, CoveredToMessageId, SourceMessageIds, CoveredTurnCount,
+                         TokenCount, Model, BuildMode, IsInvalidated, InvalidatedAtUtc, CreatedAtUtc
+                  FROM SessionSummaries ORDER BY SessionId, Version DESC", ct)).ToList();
             attachments = (await QueryAsync<AttachmentRow>(conn, tx,
                 @"SELECT Id, SessionId, TurnId, FileName, FileExtension, FileSize, Sha256,
                          StoredPath, ConvertedMarkdown, CreatedAtUtc
@@ -139,6 +145,7 @@ public sealed class DataExportService
         await WriteJsonAsync(Path.Combine(tempDir, "Facts.json"), facts, ct);
         await WriteJsonAsync(Path.Combine(tempDir, "Tasks.json"), tasks, ct);
         await WriteJsonAsync(Path.Combine(tempDir, "TurnSummaries.json"), turnSummaries, ct);
+        await WriteJsonAsync(Path.Combine(tempDir, "SessionSummaries.json"), sessionSummaries, ct);
         await WriteJsonAsync(Path.Combine(tempDir, "Attachments.json"), attachments, ct);
 
         var sessionsDir = Path.Combine(tempDir, "Sessions");
@@ -174,6 +181,7 @@ public sealed class DataExportService
             Messages: messages.Count,
             Tasks: tasks.Count,
             TurnSummaries: turnSummaries.Count,
+            SessionSummaries: sessionSummaries.Count,
             Attachments: attachments.Count,
             Blobs: blobCount);
     }
@@ -234,6 +242,7 @@ public sealed class DataExportService
         int Messages,
         int Tasks,
         int TurnSummaries,
+        int SessionSummaries,
         int Attachments,
         int Blobs);
 
@@ -307,6 +316,26 @@ public sealed class DataExportService
         public string SummaryJson { get; set; } = string.Empty;
         public string? Model { get; set; }
         public long? TokenCount { get; set; }
+        public string CreatedAtUtc { get; set; } = string.Empty;
+    }
+
+    private sealed class SessionSummaryRow
+    {
+        public long Id { get; set; }
+        public string SessionId { get; set; } = string.Empty;
+        public long Version { get; set; }
+        public string SummaryJson { get; set; } = string.Empty;
+        public string? CoveredFromTurnId { get; set; }
+        public string? CoveredToTurnId { get; set; }
+        public long? CoveredFromMessageId { get; set; }
+        public long? CoveredToMessageId { get; set; }
+        public string SourceMessageIds { get; set; } = string.Empty;
+        public long CoveredTurnCount { get; set; }
+        public long? TokenCount { get; set; }
+        public string? Model { get; set; }
+        public string? BuildMode { get; set; }
+        public long IsInvalidated { get; set; }
+        public string? InvalidatedAtUtc { get; set; }
         public string CreatedAtUtc { get; set; } = string.Empty;
     }
 

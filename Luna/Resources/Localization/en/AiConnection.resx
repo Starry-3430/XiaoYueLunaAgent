@@ -89,6 +89,20 @@
     <value>Maximum number of tokens allowed per reply.</value>
   </data>
 
+  <!-- 上下文窗口 -->
+  <data name="AiConnection_ContextWindow_Title" xml:space="preserve">
+    <value>Context window</value>
+  </data>
+  <data name="AiConnection_ContextWindow_Desc" xml:space="preserve">
+    <value>Tokens the model can hold per request; 0 auto-detects from the model. Context warns at ~65% and compresses above 80%; lower it to compress earlier and control cost.</value>
+  </data>
+  <data name="AiConnection_ContextRecentTurns_Title" xml:space="preserve">
+    <value>Recent turns kept</value>
+  </data>
+  <data name="AiConnection_ContextRecentTurns_Desc" xml:space="preserve">
+    <value>Maximum number of recent turns kept verbatim (including the current turn) when context compression triggers; may be reduced further and covered by the summary if budget is tight.</value>
+  </data>
+
   <!-- 温度 -->
   <data name="AiConnection_Temperature_Title" xml:space="preserve">
     <value>Temperature</value>
