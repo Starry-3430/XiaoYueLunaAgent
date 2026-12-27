@@ -14,7 +14,7 @@ public static class ToolGroups
     /// <summary>始终下发的核心工具。</summary>
     public static readonly HashSet<string> Core = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ask_user", "enable_tool_group", "read_file", "read_clipboard",
+        "ask_user", "enable_tool_group", "read_file", "read_clipboard", "read_screen",
         "list_tasks", "list_facts", "diary_search", "turn_search", "send_notification",
     };
 
@@ -24,7 +24,7 @@ public static class ToolGroups
         {
             [FileSystem] = new(StringComparer.OrdinalIgnoreCase)
             {
-                "write_file", "search_files", "file_tree", "file_open", "read_screen",
+                "write_file", "search_files", "file_tree", "file_open",
             },
             [Info] = new(StringComparer.OrdinalIgnoreCase)
             {
@@ -46,9 +46,9 @@ public static class ToolGroups
         {
             [FileSystem] =
             [
-                "文件", "目录", "文件夹", "截图", "屏幕", "保存", "写入", "读取", "打开",
+                "文件", "目录", "文件夹", "保存", "写入", "读取", "打开",
                 "file", "files", "folder", "folders", "directory", "directories",
-                "screenshot", "screenshots", "save file", "write file", "read file", "open file",
+                "save file", "write file", "read file", "open file",
                 "path", "disk",
             ],
             [Info] =
