@@ -397,22 +397,26 @@ public class OpenAiService : IAiService
     private async Task<JsonObject> BuildRequestBodyAsync(IEnumerable<ChatMessage> messages, bool stream,
         AiRequestOptions options, CancellationToken ct)
     {
+        var targetModel = options.IsBackgroundTask
+            ? _settings.EffectiveBackgroundModel
+            : _settings.Model;
+
         var root = new JsonObject
         {
             ["stream"] = stream,
-            ["max_tokens"] = options.MaxTokens ?? _settings.MaxTokens,
             ["temperature"] = options.Temperature ?? _settings.Temperature,
             ["top_p"] = _settings.TopP,
             ["frequency_penalty"] = _settings.FrequencyPenalty,
             ["presence_penalty"] = _settings.PresencePenalty,
         };
-        var targetModel = options.IsBackgroundTask
-            ? _settings.EffectiveBackgroundModel
-            : _settings.Model;
 
         root["model"] = options.DeepThinking ? ResolveModel(root, targetModel) : targetModel;
+        var resolvedModel = root["model"]?.GetValue<string>() ?? targetModel;
 
-        ApplyReasoningModelParameterCompat(root, root["model"]?.GetValue<string>() ?? targetModel);
+        // 输出上限必须与上下文预算中预留的输出空间一致，避免输入 + 输出超过模型窗口。
+        root["max_tokens"] = ContextBudgets.ClampOutputTokens(_settings, resolvedModel, options.MaxTokens);
+
+        ApplyReasoningModelParameterCompat(root, resolvedModel);
 
         if (!string.IsNullOrEmpty(options.ResponseFormat))
         {

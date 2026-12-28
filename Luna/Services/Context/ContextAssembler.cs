@@ -1,3 +1,5 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using Luna.Models;
 using Luna.Services.Tools;
 using Microsoft.Extensions.Logging;
@@ -15,6 +17,12 @@ public sealed class ContextAssembler
     private const string SummaryTurnId = "__session_summary__";
     private const int OldToolResultChars = 1200;
     private const int OldAttachmentChars = 800;
+    private const int ToolArgumentPreviewChars = 200;
+
+    private static readonly JsonSerializerOptions ToolArgumentPreviewJsonOptions = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
 
     /// <summary>压缩上下文时同步等待摘要的上限；超时后本次退回裁剪原始历史，避免长时间卡住回复。</summary>
     private static readonly TimeSpan SummarySyncTimeout = TimeSpan.FromSeconds(60);
@@ -53,7 +61,10 @@ public sealed class ContextAssembler
         var turns = GroupTurns(active);
         var activeTurnCount = turns.Count;
         var historyTokens = EstimateHistoryTokens(active);
-        var triggerLevel = budget.GetLevel(systemTokens + toolTokens + historyTokens);
+        // 工具轮结束时 OpenAiService 会临时追加一张截图（不在历史消息里）；
+        // 预算里必须提前为它留出空间，否则请求仍可能超限。
+        var runtimeReservedTokens = EstimateRuntimeScreenshotReserveTokens(active);
+        var triggerLevel = budget.GetLevel(systemTokens + toolTokens + historyTokens + runtimeReservedTokens);
 
         if (systemTokens + toolTokens >= budget.UsableTokens)
         {
@@ -64,8 +75,8 @@ public sealed class ContextAssembler
 
         if (triggerLevel == ContextPressureLevel.Normal)
         {
-            var normalUsage = CreateUsage(active, budget, systemTokens, toolTokens, triggerLevel,
-                activeTurnCount, activeTurnCount, summaryInjected: false,
+            var normalUsage = CreateUsage(active, budget, systemTokens, toolTokens, runtimeReservedTokens,
+                triggerLevel, activeTurnCount, activeTurnCount, summaryInjected: false,
                 redundantTrimmed: false, fallbackWithoutSummary: false);
             LogUsage(normalUsage, sessionId);
             return new ContextAssembly(active, systemPrompt, normalUsage);
@@ -78,13 +89,13 @@ public sealed class ContextAssembler
 
             var trimmedTurns = TrimRedundantMessages(turns, turns.Count - 1, trimCurrent: false);
             var trimmed = Flatten(trimmedTurns);
-            var trimmedTokens = systemTokens + toolTokens + EstimateHistoryTokens(trimmed);
+            var trimmedTokens = systemTokens + toolTokens + EstimateHistoryTokens(trimmed) + runtimeReservedTokens;
             var finalLevel = budget.GetLevel(trimmedTokens);
 
             if (finalLevel != ContextPressureLevel.Compression)
             {
-                var warningUsage = CreateUsage(trimmed, budget, systemTokens, toolTokens, triggerLevel,
-                    activeTurnCount, activeTurnCount, summaryInjected: false,
+                var warningUsage = CreateUsage(trimmed, budget, systemTokens, toolTokens, runtimeReservedTokens,
+                    triggerLevel, activeTurnCount, activeTurnCount, summaryInjected: false,
                     redundantTrimmed: true, fallbackWithoutSummary: false);
                 LogUsage(warningUsage, sessionId);
                 return new ContextAssembly(trimmed, systemPrompt, warningUsage);
@@ -96,10 +107,11 @@ public sealed class ContextAssembler
         var recentLimit = Math.Clamp(_settings.ContextRecentTurns, 1, 32);
         var summary = await EnsureSummaryAsync(sessionId, recentLimit, ct);
 
-        var available = Math.Max(0, budget.UsableTokens - systemTokens - toolTokens);
+        var available = Math.Max(0, budget.UsableTokens - systemTokens - toolTokens - runtimeReservedTokens);
         // 压缩后的目标占用：尽量降到预警线（65%）以下，给下一轮留出余量，
         // 避免压缩后仍停留在 80% 以上、每一轮都重复触发压缩。
-        var compressionTarget = Math.Max(0, budget.WarningThresholdTokens - systemTokens - toolTokens);
+        var compressionTarget = Math.Max(0,
+            budget.WarningThresholdTokens - systemTokens - toolTokens - runtimeReservedTokens);
 
         var candidate = compressionTarget > 0
             ? TryCompress(turns, summary, compressionTarget, recentLimit, GetMinimumRecentKeep(turns, summary))
@@ -225,8 +237,8 @@ public sealed class ContextAssembler
         if (summary is null && candidate.RecentTurnCount < turns.Count)
             fallbackWithoutSummary = true;
 
-        var compressionUsage = CreateUsage(candidate.Messages, budget, systemTokens, toolTokens, triggerLevel,
-            activeTurnCount, candidate.RecentTurnCount,
+        var compressionUsage = CreateUsage(candidate.Messages, budget, systemTokens, toolTokens, runtimeReservedTokens,
+            triggerLevel, activeTurnCount, candidate.RecentTurnCount,
             summaryInjected: candidate.SummaryBlock is not null, redundantTrimmed,
             fallbackWithoutSummary);
 
@@ -534,9 +546,19 @@ public sealed class ContextAssembler
                 return current;
         }
 
+        // 已执行过的工具调用参数通常不再需要完整保留，折叠为合法的 JSON 预览。
+        current = TrimToolCallArguments(current, available);
+        if (EstimateHistoryTokens(current) <= available)
+            return current;
+
+        // 再逐个移除图片（从较早的消息开始），直到放得下。
+        current = RemoveImagesUntilFits(current, available);
+        if (EstimateHistoryTokens(current) <= available)
+            return current;
+
         // 仍超限时截断非用户消息正文，最后才截断用户消息。
         var maxChars = 1000;
-        while (maxChars >= 100 && EstimateHistoryTokens(current) > available)
+        while (maxChars >= 1 && EstimateHistoryTokens(current) > available)
         {
             var truncated = new List<ChatMessage>(current.Count);
             foreach (var message in current)
@@ -547,13 +569,19 @@ public sealed class ContextAssembler
                     continue;
                 }
 
-                if (message.Content.Length <= maxChars)
+                var content = message.Role == "tool" && maxChars >= 100
+                    ? CompressToolResult(message.Content, maxChars)
+                    : message.Content.Length <= maxChars
+                        ? message.Content
+                        : message.Content[..maxChars] + "…";
+
+                if (content == message.Content)
                 {
                     truncated.Add(message);
                     continue;
                 }
 
-                truncated.Add(Clone(message, content: message.Content[..maxChars] + "…"));
+                truncated.Add(Clone(message, content: content));
             }
 
             current = truncated;
@@ -562,20 +590,89 @@ public sealed class ContextAssembler
 
         if (EstimateHistoryTokens(current) > available)
         {
-            var userBudget = Math.Max(64, available - EstimateHistoryTokens(
-                current.Where(m => m.Role != "user").ToList()));
+            var nonUserTokens = EstimateHistoryTokens(current.Where(m => m.Role != "user").ToList());
+            var userBudget = Math.Max(0, available - nonUserTokens);
             var userMessages = current.Where(m => m.Role == "user").ToList();
             if (userMessages.Count > 0)
             {
-                var perUser = Math.Max(64, userBudget / userMessages.Count);
+                // 不能为了“至少保留 64 个字符”而突破可用预算。
+                var perUser = userBudget / userMessages.Count;
                 current = current.Select(message =>
-                    message.Role == "user" && message.Content.Length > perUser
-                        ? Clone(message, content: message.Content[..perUser] + "…")
-                        : message).ToList();
+                {
+                    if (message.Role != "user") return message;
+                    if (perUser <= 0) return Clone(message, content: string.Empty);
+                    if (message.Content.Length <= perUser) return message;
+
+                    var content = perUser <= 1
+                        ? "…"
+                        : message.Content[..(perUser - 1)] + "…";
+                    return Clone(message, content: content);
+                }).ToList();
             }
         }
 
         return current;
+    }
+
+    /// <summary>
+    /// 把工具调用参数折叠为短小的合法 JSON 预览；保留 tool_call id/name，
+    /// 保证 assistant tool_calls 与后续 tool 结果的配对关系不被破坏。
+    /// </summary>
+    private static List<ChatMessage> TrimToolCallArguments(IReadOnlyList<ChatMessage> messages, int available)
+    {
+        var current = messages.ToList();
+        for (var i = 0; i < current.Count && EstimateHistoryTokens(current) > available; i++)
+        {
+            var message = current[i];
+            if (message.Role != "assistant" || message.ToolCalls.Count == 0)
+                continue;
+
+            if (!message.ToolCalls.Any(tc => tc.ArgumentsJson.Length > ToolArgumentPreviewChars))
+                continue;
+
+            var copy = Clone(message);
+            foreach (var toolCall in copy.ToolCalls)
+                toolCall.ArgumentsJson = TruncateToolArguments(toolCall.ArgumentsJson);
+            current[i] = copy;
+        }
+
+        return current;
+    }
+
+    /// <summary>逐个移除图片直到放得下；只改本次发送副本，不改历史记录。</summary>
+    private static List<ChatMessage> RemoveImagesUntilFits(IReadOnlyList<ChatMessage> messages, int available)
+    {
+        var current = messages.ToList();
+        for (var i = 0; i < current.Count && EstimateHistoryTokens(current) > available; i++)
+        {
+            if (current[i].Images.Count == 0)
+                continue;
+
+            while (current[i].Images.Count > 0 && EstimateHistoryTokens(current) > available)
+            {
+                var remaining = current[i].Images.Count - 1;
+                var copy = Clone(current[i]);
+                copy.Images.Clear();
+                for (var j = 0; j < remaining; j++)
+                    copy.Images.Add(current[i].Images[j]);
+                current[i] = copy;
+            }
+        }
+
+        return current;
+    }
+
+    private static string TruncateToolArguments(string argumentsJson)
+    {
+        if (string.IsNullOrEmpty(argumentsJson) || argumentsJson.Length <= ToolArgumentPreviewChars)
+            return argumentsJson;
+
+        var preview = argumentsJson[..ToolArgumentPreviewChars];
+        return JsonSerializer.Serialize(new
+        {
+            _truncated = true,
+            preview,
+        }, ToolArgumentPreviewJsonOptions);
     }
 
     private static List<List<int>> FindToolRounds(IReadOnlyList<ChatMessage> messages)
@@ -670,8 +767,26 @@ public sealed class ContextAssembler
         return ContextTokenEstimator.EstimateMessage(message);
     }
 
+    /// <summary>
+    /// OpenAiService 在当前请求末尾是工具消息且带截图路径时，会临时追加一条 user 图片消息。
+    /// 这张图片不在历史消息里，但同样消耗上下文，需要提前预留空间。
+    /// </summary>
+    private static int EstimateRuntimeScreenshotReserveTokens(IReadOnlyList<ChatMessage> messages)
+    {
+        if (messages.Count == 0) return 0;
+
+        var last = messages[^1];
+        if (last.Role != "tool" || !ToolResult.TryExtractImagePath(last.Content, out _))
+            return 0;
+
+        var text = ToolLocalization.Text("Tool_ReadScreen_Msg_ImageInjected");
+        return ContextTokenEstimator.PerMessageOverheadTokens + 3
+             + ContextTokenEstimator.EstimateText(text)
+             + ContextTokenEstimator.PerImageTokens;
+    }
+
     private static ContextUsage CreateUsage(IReadOnlyList<ChatMessage> messages, ContextBudget budget,
-        int systemTokens, int toolTokens, ContextPressureLevel triggerLevel,
+        int systemTokens, int toolTokens, int runtimeReservedTokens, ContextPressureLevel triggerLevel,
         int activeTurnCount, int recentTurnCount, bool summaryInjected, bool redundantTrimmed,
         bool fallbackWithoutSummary)
     {
@@ -686,7 +801,7 @@ public sealed class ContextAssembler
                 historyTokens += EstimateMessageTokens(message);
         }
 
-        var totalTokens = systemTokens + toolTokens + summaryTokens + historyTokens;
+        var totalTokens = systemTokens + toolTokens + summaryTokens + historyTokens + runtimeReservedTokens;
 
         return new ContextUsage(
             EstimatedTokens: totalTokens,
@@ -694,6 +809,7 @@ public sealed class ContextAssembler
             ToolSchemaTokens: toolTokens,
             SummaryTokens: summaryTokens,
             HistoryTokens: historyTokens,
+            RuntimeReservedTokens: runtimeReservedTokens,
             ContextWindowTokens: budget.ContextWindowTokens,
             OutputReserveTokens: budget.OutputReserveTokens,
             UsableBudgetTokens: budget.UsableTokens,

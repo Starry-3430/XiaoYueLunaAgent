@@ -253,7 +253,10 @@ public static class SessionSummaryFormatter
     private static string Shorten(string text)
     {
         if (text.Length <= 60) return text;
-        var target = Math.Max(60, text.Length * 2 / 3);
+
+        // 结果必须严格短于原文，否则 61 字符左右会反复得到同样长度，
+        // 让 TrimToTokenBudget 的循环无法收敛。
+        var target = Math.Min(text.Length - 2, Math.Max(60, text.Length * 2 / 3));
         return text[..target] + "…";
     }
 

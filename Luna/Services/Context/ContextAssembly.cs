@@ -9,6 +9,7 @@ public sealed record ContextUsage(
     int ToolSchemaTokens,
     int SummaryTokens,
     int HistoryTokens,
+    int RuntimeReservedTokens,
     int ContextWindowTokens,
     int OutputReserveTokens,
     int UsableBudgetTokens,

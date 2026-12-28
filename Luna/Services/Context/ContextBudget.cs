@@ -48,23 +48,39 @@ public static class ContextBudgets
     /// </summary>
     public static ContextBudget Create(AiSettings settings, string? model = null, int? maxOutputTokens = null)
     {
-        var modelName = string.IsNullOrWhiteSpace(model) ? settings.Model : model;
-
-        var window = settings.ContextWindowTokens > 0
-            ? settings.ContextWindowTokens
-            : ModelContextWindowResolver.Resolve(modelName);
-        window = Math.Max(window, 4096);
+        var window = ResolveWindowTokens(settings, model);
 
         // 输出预留：给本轮回复留出空间，最多占窗口一半，避免小窗口模型没有输入余量。
-        var requestedOutput = maxOutputTokens ?? settings.MaxTokens;
-        var maxReserve = Math.Max(512, window / 2);
-        var reserve = Math.Clamp(requestedOutput, 512, maxReserve);
+        var reserve = ClampOutputTokens(window, maxOutputTokens ?? settings.MaxTokens);
 
         // 固定安全余量，用于抵消估算误差、工具 schema 变化和协议开销。
         var margin = Math.Max(256, (int)(window * 0.02));
         var usable = Math.Max(1024, window - reserve - margin);
 
         return new ContextBudget(window, reserve, margin, usable);
+    }
+
+    /// <summary>取得模型实际使用的上下文窗口（含用户覆盖与最小窗口保护）。</summary>
+    public static int ResolveWindowTokens(AiSettings settings, string? model = null)
+    {
+        var modelName = string.IsNullOrWhiteSpace(model) ? settings.Model : model;
+        var window = settings.ContextWindowTokens > 0
+            ? settings.ContextWindowTokens
+            : ModelContextWindowResolver.Resolve(modelName);
+        return Math.Max(window, 4096);
+    }
+
+    /// <summary>
+    /// 请求里实际发送的 max_tokens 必须与预算中预留的输出空间一致，
+    /// 否则用户把 MaxTokens 设得接近窗口上限时，输入 + 输出仍可能超过模型上下文。
+    /// </summary>
+    public static int ClampOutputTokens(AiSettings settings, string? model, int? maxOutputTokens)
+        => ClampOutputTokens(ResolveWindowTokens(settings, model), maxOutputTokens ?? settings.MaxTokens);
+
+    private static int ClampOutputTokens(int window, int requestedOutput)
+    {
+        var maxReserve = Math.Max(512, window / 2);
+        return Math.Clamp(requestedOutput, 512, maxReserve);
     }
 }
 

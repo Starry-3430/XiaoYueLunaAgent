@@ -863,7 +863,7 @@ public sealed class ChatGenerationService
                 runtime.ContextUsage = assembly.Usage;
                 var (content, reasoning, pendingToolCalls, finishReason) =
                     await StreamOneRoundAsync(uiReply, assembly.Messages, activeGroups,
-                        assembly.SystemPrompt, ct);
+                        assembly.SystemPrompt, assembly.Usage.OutputReserveTokens, ct);
 
                 // 流式读取在取消时可能正常结束（yield break），不会抛异常；
                 // 必须显式识别，否则会把半截内容当成正常回复，导致取消提示与操作按钮丢失。
@@ -1263,7 +1263,8 @@ public sealed class ChatGenerationService
 
     private async Task<(string content, string reasoning, Dictionary<int, ToolCallEntry> pendingToolCalls, string? finishReason)>
         StreamOneRoundAsync(ChatMessage uiReply, IReadOnlyList<ChatMessage> messages,
-            IReadOnlySet<string> activeToolGroups, string preparedSystemPrompt, CancellationToken ct)
+            IReadOnlySet<string> activeToolGroups, string preparedSystemPrompt,
+            int maxOutputTokens, CancellationToken ct)
     {
         var lockObj = new object();
         var buffer = new List<StreamEvent>();
@@ -1275,6 +1276,7 @@ public sealed class ChatGenerationService
         {
             ActiveToolGroups = activeToolGroups,
             PreparedSystemPrompt = preparedSystemPrompt,
+            MaxTokens = maxOutputTokens,
         };
         // 批次定时器用 Input 优先级：高于 Background 的 Markdown pump，
         // 这样文档变大、pump 变重时也不会把流式文本的更新节奏饿死（避免 16ms 拖成几百 ms 的大块）。

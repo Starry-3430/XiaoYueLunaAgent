@@ -387,9 +387,13 @@ public sealed class SessionSummaryService
 
             if (index == start && turnTokens > budget)
             {
-                // 单轮对话本身就超过摘要模型输入预算时，只保留能容纳的部分。
-                sb.Append(TruncateToTokens(turnText, Math.Max(64, budget)));
-                tokens = budget;
+                // 单轮对话本身就超过摘要模型输入预算时，只保留能容纳的部分；
+                // 预算过小到连一个字都放不下时直接放弃，不能强行超出预算。
+                var truncated = TruncateToTokens(turnText, budget);
+                if (string.IsNullOrEmpty(truncated))
+                    return (start, string.Empty);
+
+                sb.Append(truncated);
                 index++;
                 break;
             }

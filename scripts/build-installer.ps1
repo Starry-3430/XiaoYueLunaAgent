@@ -61,7 +61,7 @@ if (-not (Test-Path -LiteralPath $setup)) {
 # （“错误 5: 拒绝访问”）。安装包需要对普通用户可直接运行，因此显式改为中等完整性。
 & "$env:SystemRoot\System32\icacls.exe" $setup /setintegritylevel M | Out-Null
 if ($LASTEXITCODE -ne 0) {
-    Write-Warning "未能把安装包标记为中等完整性（icacls 退出码 $LASTEXITCODE）。"
+    throw "未能把安装包标记为中等完整性（icacls 退出码 $LASTEXITCODE）。这会生成双击后无法正常运行的安装包；请检查文件权限后重新构建。"
 }
 
 $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
