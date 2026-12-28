@@ -56,6 +56,12 @@ public partial class HomeViewModel : ObservableObject, IRecipient<SessionUpdateM
     private bool _isBusy;
 
     [ObservableProperty]
+    private string _contextUsageText = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasContextUsage;
+
+    [ObservableProperty]
     private bool _isLoadingAttachments;
 
     private CancellationTokenSource? _attachmentCts;
@@ -210,6 +216,9 @@ public partial class HomeViewModel : ObservableObject, IRecipient<SessionUpdateM
     /// <summary>语言切换后刷新状态栏（仅在空闲时重置为“就绪”）。</summary>
     private void RefreshStatusText()
     {
+        ContextUsageText = _runtime?.ContextUsageText ?? string.Empty;
+        HasContextUsage = _runtime?.HasContextUsage ?? false;
+
         if (_runtime is { IsBusy: true }) return;
         var ready = LocalizationService.Instance["Common_Status_Ready"];
         if (_runtime is not null) _runtime.Status = ready;
@@ -230,6 +239,8 @@ public partial class HomeViewModel : ObservableObject, IRecipient<SessionUpdateM
             Messages = _runtime?.Messages ?? _emptyMessages;
             IsBusy = _runtime?.IsBusy ?? false;
             Status = _runtime?.Status ?? LocalizationService.Instance["Common_Status_Ready"];
+            ContextUsageText = _runtime?.ContextUsageText ?? string.Empty;
+            HasContextUsage = _runtime?.HasContextUsage ?? false;
         }
     }
 
@@ -242,6 +253,10 @@ public partial class HomeViewModel : ObservableObject, IRecipient<SessionUpdateM
                 break;
             case nameof(SessionRuntime.Status):
                 Status = _runtime?.Status ?? LocalizationService.Instance["Common_Status_Ready"];
+                break;
+            case nameof(SessionRuntime.ContextUsage):
+                ContextUsageText = _runtime?.ContextUsageText ?? string.Empty;
+                HasContextUsage = _runtime?.HasContextUsage ?? false;
                 break;
         }
     }

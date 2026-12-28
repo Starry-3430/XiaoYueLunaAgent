@@ -1,4 +1,4 @@
-﻿<UserControl x:Class="Luna.Views.AiConnectionView"
+<UserControl x:Class="Luna.Views.AiConnectionView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:models="clr-namespace:Luna.Models"
@@ -320,6 +320,48 @@
                              VerticalAlignment="Center"/>
                     <Button Style="{StaticResource SettingsResetButton}"
                             Command="{Binding ResetMaxTokensCommand}" Margin="6,0,0,0"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 上下文窗口 -->
+        <Border Style="{StaticResource SettingsCard}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="{loc:Loc AiConnection_ContextWindow_Title}" Style="{StaticResource SettingsTitle}"/>
+                    <TextBlock Text="{loc:Loc AiConnection_ContextWindow_Desc}" Style="{StaticResource SettingsDesc}" Margin="0"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBox Style="{StaticResource SettingsInput}"
+                             Text="{Binding ContextWindowTokens, UpdateSourceTrigger=PropertyChanged}"
+                             VerticalAlignment="Center"/>
+                    <Button Style="{StaticResource SettingsResetButton}"
+                            Command="{Binding ResetContextWindowTokensCommand}" Margin="6,0,0,0"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 上下文压缩保留的近期轮数 -->
+        <Border Style="{StaticResource SettingsCard}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="{loc:Loc AiConnection_ContextRecentTurns_Title}" Style="{StaticResource SettingsTitle}"/>
+                    <TextBlock Text="{loc:Loc AiConnection_ContextRecentTurns_Desc}" Style="{StaticResource SettingsDesc}" Margin="0"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBox Style="{StaticResource SettingsInput}"
+                             Text="{Binding ContextRecentTurns, UpdateSourceTrigger=PropertyChanged}"
+                             VerticalAlignment="Center"/>
+                    <Button Style="{StaticResource SettingsResetButton}"
+                            Command="{Binding ResetContextRecentTurnsCommand}" Margin="6,0,0,0"/>
                 </StackPanel>
             </Grid>
         </Border>

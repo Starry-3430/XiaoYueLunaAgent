@@ -89,6 +89,20 @@
     <value>单次回复允许的最大 token 数</value>
   </data>
 
+  <!-- 上下文窗口 -->
+  <data name="AiConnection_ContextWindow_Title" xml:space="preserve">
+    <value>上下文窗口</value>
+  </data>
+  <data name="AiConnection_ContextWindow_Desc" xml:space="preserve">
+    <value>模型单次请求可容纳的 token 数；0 表示按模型自动识别。上下文达到约 65% 时预警，超过 80% 时压缩；调小可用于更早压缩以控制成本。</value>
+  </data>
+  <data name="AiConnection_ContextRecentTurns_Title" xml:space="preserve">
+    <value>压缩保留轮数</value>
+  </data>
+  <data name="AiConnection_ContextRecentTurns_Desc" xml:space="preserve">
+    <value>触发上下文压缩时，最多原样保留的最近对话轮数（包含当前轮）；预算不足时会再减少并用摘要覆盖。</value>
+  </data>
+
   <!-- 温度 -->
   <data name="AiConnection_Temperature_Title" xml:space="preserve">
     <value>温度</value>

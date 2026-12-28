@@ -14,6 +14,12 @@ public class AiSettings
 
     /// <summary>旧版本的默认输出上限；加载配置时若仍为该值，自动迁移到新的默认值。</summary>
     public const int LegacyDefaultMaxTokens = 4096;
+
+    /// <summary>上下文窗口覆盖值；0 表示按模型名称自动推断。</summary>
+    public const int DefaultContextWindowTokens = 0;
+
+    /// <summary>压缩时原样保留的最近对话轮数（包含当前轮）。</summary>
+    public const int DefaultContextRecentTurns = 4;
     public const double DefaultTemperature = 1.0;
     public const double DefaultTopP = 0.9;
     public const double DefaultFrequencyPenalty = 0.1;
@@ -55,6 +61,16 @@ public class AiSettings
         string.IsNullOrWhiteSpace(BackgroundModel) ? Model : BackgroundModel;
 
     public int MaxTokens { get; set; } = DefaultMaxTokens;
+
+    /// <summary>
+    /// 模型上下文窗口（token）。0 表示自动识别；识别不准确时可由用户手动填写。
+    /// 上下文压缩阈值根据该值、<see cref="MaxTokens"/> 输出预留与安全余量动态计算。
+    /// </summary>
+    public int ContextWindowTokens { get; set; } = DefaultContextWindowTokens;
+
+    /// <summary>发生上下文压缩时，最多原样保留的最近对话轮数（包含当前轮）；预算不足时会用摘要覆盖更多轮次。</summary>
+    public int ContextRecentTurns { get; set; } = DefaultContextRecentTurns;
+
     public double Temperature { get; set; } = DefaultTemperature;
     public double TopP { get; set; } = DefaultTopP;
     public double FrequencyPenalty { get; set; } = DefaultFrequencyPenalty;

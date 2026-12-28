@@ -41,15 +41,6 @@ public class OpenAiService : IAiService
     /// <summary>流式响应允许的最长“无新数据”间隔，持续有数据时不会触发。</summary>
     private static readonly TimeSpan StreamIdleTimeout = TimeSpan.FromSeconds(120);
 
-    /// <summary>附件注入 system 消息的识别标记（由 ChatGenerationService.BuildAttachmentContext 生成）。</summary>
-    private const string AttachmentContextMarker = "用户上传了以下附件";
-
-    /// <summary>附件原始路径行前缀。</summary>
-    private const string AttachmentPathPrefix = "原始路径：";
-
-    /// <summary>发给 API 时附件上下文最多保留的字符数，完整内容仍保留在数据库中。</summary>
-    private const int MaxAttachmentContextChars = 3000;
-
     public OpenAiService(HttpClient httpClient, AiSettings settings,
         ToolRegistry toolRegistry, SystemPromptBuilder systemPromptBuilder,
         ILogger<OpenAiService> logger)
@@ -347,60 +338,6 @@ public class OpenAiService : IAiService
     private static string TruncateForLog(string text, int max = 500)
         => string.IsNullOrEmpty(text) ? string.Empty : text.Length <= max ? text : text[..max] + "…";
 
-    /// <summary>
-    /// 对附件注入的 system 内容做 API 侧降级：保留开头 3000 字符，
-    /// 并在末尾列出所有附件的原始路径，供模型按需调用 read_file。
-    /// 数据库中的完整内容不变。
-    /// </summary>
-    private static string TruncateAttachmentContext(string content)
-    {
-        if (content.Length <= MaxAttachmentContextChars)
-            return content;
-
-        var paths = ExtractAttachmentPaths(content);
-        var sb = new StringBuilder(content[..MaxAttachmentContextChars]);
-
-        sb.AppendLine();
-        sb.AppendLine();
-        sb.AppendLine($"[附件内容过长，已折叠其余 {content.Length - MaxAttachmentContextChars} 个字符。]");
-
-        if (paths.Count > 0)
-        {
-            sb.AppendLine("【附件原始路径】");
-            foreach (var path in paths.Distinct(StringComparer.OrdinalIgnoreCase))
-                sb.AppendLine($"- {path}");
-
-            sb.AppendLine("如需更多细节，可调用 read_file 读取上述原始路径；" +
-                          "PDF、Word、Excel、PPT 等文档会自动转换为 Markdown；" +
-                          "大文件可用 keyword 或 start_line/end_line 分段读取。");
-        }
-        else
-        {
-            sb.AppendLine("如需更多细节，请依靠用户的后续提问。");
-        }
-
-        return sb.ToString();
-    }
-
-    /// <summary>从附件 system 内容中提取所有“原始路径：...”行。</summary>
-    private static List<string> ExtractAttachmentPaths(string content)
-    {
-        var paths = new List<string>();
-
-        foreach (var rawLine in content.Split('\n'))
-        {
-            var line = rawLine.Trim();
-            if (!line.StartsWith(AttachmentPathPrefix, StringComparison.Ordinal))
-                continue;
-
-            var path = line[AttachmentPathPrefix.Length..].Trim();
-            if (path.Length > 0)
-                paths.Add(path);
-        }
-
-        return paths;
-    }
-
     /// <summary>开启深度思考时选择合适的模型/推理参数。</summary>
     private string ResolveModel(JsonObject root, string currentModel)
     {
@@ -460,22 +397,26 @@ public class OpenAiService : IAiService
     private async Task<JsonObject> BuildRequestBodyAsync(IEnumerable<ChatMessage> messages, bool stream,
         AiRequestOptions options, CancellationToken ct)
     {
+        var targetModel = options.IsBackgroundTask
+            ? _settings.EffectiveBackgroundModel
+            : _settings.Model;
+
         var root = new JsonObject
         {
             ["stream"] = stream,
-            ["max_tokens"] = options.MaxTokens ?? _settings.MaxTokens,
             ["temperature"] = options.Temperature ?? _settings.Temperature,
             ["top_p"] = _settings.TopP,
             ["frequency_penalty"] = _settings.FrequencyPenalty,
             ["presence_penalty"] = _settings.PresencePenalty,
         };
-        var targetModel = options.IsBackgroundTask
-            ? _settings.EffectiveBackgroundModel
-            : _settings.Model;
 
         root["model"] = options.DeepThinking ? ResolveModel(root, targetModel) : targetModel;
+        var resolvedModel = root["model"]?.GetValue<string>() ?? targetModel;
 
-        ApplyReasoningModelParameterCompat(root, root["model"]?.GetValue<string>() ?? targetModel);
+        // 输出上限必须与上下文预算中预留的输出空间一致，避免输入 + 输出超过模型窗口。
+        root["max_tokens"] = ContextBudgets.ClampOutputTokens(_settings, resolvedModel, options.MaxTokens);
+
+        ApplyReasoningModelParameterCompat(root, resolvedModel);
 
         if (!string.IsNullOrEmpty(options.ResponseFormat))
         {
@@ -493,16 +434,13 @@ public class OpenAiService : IAiService
         var queryText = activeMessageList.LastOrDefault(m => m.Role == "user")?.Content;
 
         // 渐进披露：核心工具 + 会话已解锁组 + 根据当前输入自动命中的组。
-        var activeGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (options.ActiveToolGroups is not null)
-        {
-            foreach (var group in options.ActiveToolGroups)
-                activeGroups.Add(group);
-        }
-        foreach (var group in ToolGroups.MatchGroups(queryText))
-            activeGroups.Add(group);
+        var activeGroups = ToolSelection.ResolveGroups(options, queryText);
 
-        var systemPrompt = await _systemPromptBuilder.BuildAsync(options, queryText, ct);
+        // 对话上下文由 ContextAssembler 预先组装好系统提示词（已包含人格、规则、环境、事实与语言偏好）；
+        // 后台任务等直接调用方仍沿用 SystemPromptBuilder。
+        var systemPrompt = options.IncludeSystemPrompt
+            ? options.PreparedSystemPrompt ?? await _systemPromptBuilder.BuildAsync(options, queryText, ct)
+            : string.Empty;
         if (!string.IsNullOrWhiteSpace(systemPrompt))
         {
             messagesArray.Add(new JsonObject
@@ -623,11 +561,11 @@ public class OpenAiService : IAiService
                     obj["content"] = parts;
                 }
                 else if (msg.Role == "system" &&
-                         msg.Content.Contains(AttachmentContextMarker, StringComparison.Ordinal))
+                         AttachmentContextFormatter.IsAttachmentContext(msg.Content))
                 {
                     // 附件正文在数据库里保持完整，只在发给 API 时降级，
                     // 避免长文档每一轮都重复占满上下文。
-                    obj["content"] = TruncateAttachmentContext(msg.Content);
+                    obj["content"] = AttachmentContextFormatter.TruncateForRequest(msg.Content);
                 }
                 else
                 {
@@ -644,11 +582,7 @@ public class OpenAiService : IAiService
 
         root["messages"] = messagesArray;
 
-        var registeredTools = options.IncludeTools
-            ? _toolRegistry.GetEnabledTools()
-                .Where(tool => ToolGroups.ShouldInclude(tool.Name, activeGroups))
-                .ToList()
-            : new List<ITool>();
+        var registeredTools = ToolSelection.SelectEnabled(_toolRegistry, options, queryText);
         if (registeredTools.Count > 0)
         {
             var toolsArray = new JsonArray();

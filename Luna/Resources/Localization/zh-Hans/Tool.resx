@@ -116,7 +116,7 @@
   <data name="Tool_WindowManager_AiDescription" xml:space="preserve"><value>列出并管理可见窗口的位置、大小和状态；管理操作需要确认</value></data>
   <data name="Tool_VolumeBrightness_AiDescription" xml:space="preserve"><value>查询或调节系统音量、静音状态和显示器亮度；设置操作需要确认</value></data>
   <data name="Tool_ClipboardHistory_AiDescription" xml:space="preserve"><value>查看、复制或清空 Luna 启用期间采集的文本剪贴板历史；仅保存在内存中</value></data>
-  <data name="Tool_ReadScreen_AiDescription" xml:space="preserve"><value>截取当前用户的屏幕画面。当你需要看用户当前的界面、或者排查报错弹窗时调用。</value></data>
+  <data name="Tool_ReadScreen_AiDescription" xml:space="preserve"><value>截取当前用户的屏幕画面。当用户的问题涉及“这个/这样/屏幕上的东西”等指代、而对话中没有明确对象时，应优先调用它查看用户当前界面，不要先要求用户描述或上传截图；也可用于排查报错弹窗。</value></data>
   <data name="Tool_CodeExecute_AiDescription" xml:space="preserve"><value>在独立进程中运行 Python 代码（尽力而为的沙箱，非绝对安全；常规模式超时 10 秒，完全访问模式 60 秒，检测到 pip 安装或 subprocess 时 300 秒；输出上限 100 KB）。安装 Python 库时必须使用 pip install --user（工具会自动补上 --user）或固定虚拟环境，不要安装到临时目录；若因依赖过大超时，可加上 -i https://pypi.tuna.tsinghua.edu.cn/simple 镜像后重试。</value></data>
   <data name="Tool_Git_AiDescription" xml:space="preserve"><value>在仓库中执行 Git 操作：只读的 status/diff/log/show/branch/rev-parse，以及需确认的 add/commit</value></data>
   <data name="Tool_FileTree_AiDescription" xml:space="preserve"><value>获取指定目录的文件树结构（支持深度与条目数限制）</value></data>

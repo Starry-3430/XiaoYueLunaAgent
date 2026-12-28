@@ -1,4 +1,4 @@
-﻿// 会话表数据访问（列表、标题更新、置顶、级联删除）
+// 会话表数据访问（列表、标题更新、置顶、级联删除）
 
 using Dapper;
 using Microsoft.Data.Sqlite;
@@ -74,6 +74,7 @@ public class SessionRepository
         await conn.ExecuteAsync("DELETE FROM Messages WHERE SessionId = @Id", new { Id = id }, tx);
         await conn.ExecuteAsync("DELETE FROM Attachments WHERE SessionId = @Id", new { Id = id }, tx);
         await conn.ExecuteAsync("DELETE FROM TurnSummaries WHERE SessionId = @Id", new { Id = id }, tx);
+        await conn.ExecuteAsync("DELETE FROM SessionSummaries WHERE SessionId = @Id", new { Id = id }, tx);
         await conn.ExecuteAsync("DELETE FROM Sessions WHERE Id = @Id", new { Id = id }, tx);
         tx.Commit();
     }

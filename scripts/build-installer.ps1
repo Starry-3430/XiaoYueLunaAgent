@@ -56,6 +56,14 @@ if (-not (Test-Path -LiteralPath $setup)) {
     throw "未生成安装包：$setup"
 }
 
+# 如果工作区被标记为“低完整性”，构建出的安装包会继承该标签；这样从资源管理器
+# 双击时 Windows 会以低完整性运行安装程序，导致无法在 %TEMP% 下创建目录
+# （“错误 5: 拒绝访问”）。安装包需要对普通用户可直接运行，因此显式改为中等完整性。
+& "$env:SystemRoot\System32\icacls.exe" $setup /setintegritylevel M | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    throw "未能把安装包标记为中等完整性（icacls 退出码 $LASTEXITCODE）。这会生成双击后无法正常运行的安装包；请检查文件权限后重新构建。"
+}
+
 $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
 $setupName = [System.IO.Path]::GetFileName($setup)
 "$hash  $setupName" | Set-Content -LiteralPath "$setup.sha256" -Encoding ascii

@@ -1,6 +1,8 @@
-﻿// settings.json 读写：默认值生成、热更新、密钥加密、配置迁移与备份恢复
+// settings.json 读写：默认值生成、热更新、密钥加密、配置迁移与备份恢复
 
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Luna.Models;
 using Microsoft.Extensions.Logging;
@@ -27,6 +29,10 @@ public class SettingsService
 {
     private const int ReadRetryCount = 3;
     private const int ReadRetryDelayMs = 80;
+
+    /// <summary>旧版默认人格提示词（规范化换行后）的 SHA-256，用于在用户未修改过提示词时迁移到去重后的新版。</summary>
+    private const string LegacyPersonalityPromptV2Hash =
+        "2C20FF788811BD0068E967BD0867516B17AFFDD9E4B16204CE2BBA61B0E56049";
 
     private readonly string _settingsPath;
     private readonly string _backupPath;
@@ -131,6 +137,18 @@ public class SettingsService
         // 旧版默认提示词把“系统规范”也写进了人格提示词；若仍是旧默认，迁移为仅人格提示词（规范改由系统强制注入）。
         if (IsLegacyCombinedPrompt(settings.SystemPrompt))
             settings.SystemPrompt = DefaultPrompts.PersonalityPrompt;
+        else if (IsLegacyDefaultPersonalityPrompt(settings.SystemPrompt))
+            // 仍是旧版默认人格（用户没有自定义）：迁移到去重后的新版默认提示词。
+            settings.SystemPrompt = DefaultPrompts.PersonalityPrompt;
+    }
+
+    /// <summary>判断提示词是否为旧版默认人格文本（精确匹配，忽略换行差异），不覆盖用户自定义内容。</summary>
+    private static bool IsLegacyDefaultPersonalityPrompt(string? prompt)
+    {
+        if (string.IsNullOrEmpty(prompt)) return false;
+        var normalized = prompt.Replace("\r\n", "\n").Replace('\r', '\n');
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)));
+        return string.Equals(hash, LegacyPersonalityPromptV2Hash, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>判断提示词是否为旧版“人格 + 系统规范”合并的默认文本。</summary>

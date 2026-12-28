@@ -32,6 +32,12 @@ public sealed record AiRequestOptions
     /// <summary>覆盖设置中的系统提示词；null 时使用设置中的值。</summary>
     public string? SystemPrompt { get; init; }
 
+    /// <summary>
+    /// 已经由 <see cref="ContextAssembler"/> 组装好的系统提示词（含长期事实与环境信息）。
+    /// 非 null 时直接使用，避免重复检索事实与重复构造提示词。
+    /// </summary>
+    public string? PreparedSystemPrompt { get; init; }
+
     /// <summary>是否启用深度思考模型切换；默认跟随设置。</summary>
     public bool DeepThinking { get; init; } = true;
 
